@@ -571,6 +571,7 @@ class AetherCoordinator(QObject):
 
     def show_speech_bubble(self, text: str, duration_ms=4500, on_card=False):
         if on_card and self.panel.isVisible():
+            self.speech_bubble.hide()
             return
         self.speech_bubble.show_text(text, self.widget.pos(), self.widget.size(), duration_ms)
         if self.reminder_window:
