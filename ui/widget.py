@@ -268,7 +268,7 @@ class AetherWidget(QWidget):
             font-family: 'Segoe UI';
             font-size: 13px;
         """)
-        self.label.setText("Ready" if self.current_state == "ready" else "Working" if self.current_state == "processing" else "Error" if self.current_state == "error" else "DeskBud")
+        self.label.setText("Ready" if self.current_state == "ready" else "Working" if self.current_state == "processing" else "Error" if self.current_state == "error" else "Aether")
         self.label.setAlignment(Qt.AlignCenter)
         self.label.setFixedSize(orb_size, orb_size)
 

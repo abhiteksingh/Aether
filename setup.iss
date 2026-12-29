@@ -1,7 +1,7 @@
 #define MyAppName "Aether Companion"
 #define MyAppVersion "1.0"
-#define MyAppPublisher "ADev Ltd"
-#define MyAppURL "https://github.com/abhiteksingh/DeskBud"
+#define MyAppPublisher "abhiteksingh"
+#define MyAppURL "https://github.com/abhiteksingh/Aether"
 #define MyAppExeName "AetherCompanion.exe"
 
 [Setup]
