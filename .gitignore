@@ -17,9 +17,5 @@ dist/
 *.exe
 *.msi
 
-understanding_changes.md
-
-docs/work/
-
 tests/
 .github/

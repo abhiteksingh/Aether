@@ -286,7 +286,7 @@ class AetherPanel(CardWindow):
             self.is_unread = self.page == "answer"
 
     def forget(self):
-        self.input_field.clear()
+        self.input_field.setText("")
         self.set_last("")
         self.go_to_start()
 

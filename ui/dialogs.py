@@ -220,6 +220,8 @@ class AetherSettingsDialog(CardDialog):
             return
 
         try:
+            if history.get_setting("groq_api_key") and not groq_key:
+                history.set_setting("key_removed", "yes")
             history.set_setting("groq_api_key", groq_key)
             history.set_setting("daily_token_budget_cents", budget_cents)
         except Exception as e:
@@ -245,6 +247,7 @@ class AetherSettingsDialog(CardDialog):
             return
         try:
             history.clear_all_data()
+            history.set_setting("key_removed", "yes")
         except Exception as e:
             print(f"Clearing all data failed: {e}")
             self.show_problem("I couldn't clear everything. Please try again.")

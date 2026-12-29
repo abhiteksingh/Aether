@@ -358,12 +358,12 @@ class ResultCard(CardWindow):
             self.asked_label.ensurePolished()
             self.asked_label.setFixedWidth(min(280, self.asked_label.fontMetrics().horizontalAdvance(question) + 34))
             self.asked_label.show()
+            self.question.setText("")
             self.show_text("Let me check.")
             self.asked.emit(question)
 
     def show_answer(self, text: str):
         self.ask_button.setEnabled(True)
-        self.question.clear()
         self.show_text(text)
 
     def show_text(self, text: str):

@@ -148,7 +148,7 @@ class CommandProcessorWorker(QThread):
                 result["files"] = matches or closest
                 result["to_read"] = params.get("to_read", False)
                 if closest:
-                    result["response"] = f"No file name has all of '{file_query}'. This is the closest I found."
+                    result["response"] = f"No file name has all of '{file_query}'. Here's what came closest."
                 elif not matches and Path(file_query).is_absolute():
                     result["response"] = f"I can't find {file_query}."
                 elif not matches:

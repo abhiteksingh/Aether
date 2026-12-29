@@ -24,10 +24,10 @@
     <text x="42" y="134">Snip the screen</text><text x="42" y="158">Drop in a file</text><text x="42" y="182">Type a request</text>
     <text x="242" y="134">PDF, Word, text</text><text x="242" y="158">Pictures, with</text><text x="242" y="178">Windows text</text><text x="242" y="198">recognition</text>
     <text x="642" y="134">Is the date really</text><text x="642" y="154">in the text?</text><text x="642" y="182">Is the action one</text><text x="642" y="202">Aether can do?</text>
-    <text x="842" y="134">Save a reminder</text><text x="842" y="158">Open what was</text><text x="842" y="178">found</text><text x="842" y="206">Nothing is saved</text><text x="842" y="226">or opened before</text>
+    <text x="842" y="134">Save a reminder</text><text x="842" y="158">Open what was</text><text x="842" y="178">found</text><text x="842" y="206">Suggestions wait</text><text x="842" y="226">for your click</text>
   </g>
   <g fill="#cfe9e4" font-size="14">
     <text x="442" y="134">Sums up the text</text><text x="442" y="154">and finds dates</text><text x="442" y="182">Or picks an action</text><text x="442" y="202">for a request</text>
   </g>
-  <text x="24" y="302" fill="#14191b" font-size="14">Simple requests, such as “open notepad”, stay on your PC and open right away.</text>
+  <text x="24" y="302" fill="#14191b" font-size="14">Snips go online only after you click Summarize. “open notepad” stays on your PC and opens right away.</text>
 </svg>

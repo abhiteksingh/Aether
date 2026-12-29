@@ -3,7 +3,7 @@ import tempfile
 import time
 from pathlib import Path
 from PyQt5.QtCore import Qt, QPoint, QRect, pyqtSignal
-from PyQt5.QtGui import QColor, QPainter, QPen, QGuiApplication
+from PyQt5.QtGui import QColor, QPainter, QPen, QPixmap, QGuiApplication
 from PyQt5.QtWidgets import QWidget
 
 SCRATCH = Path.home() / ".aether" / "scratch"
@@ -129,5 +129,6 @@ class ScreenSnipOverlay(QWidget):
         return temp_file
 
     def closeEvent(self, event):
+        self.screenshot = QPixmap()
         self.closed.emit()
         super().closeEvent(event)

@@ -17,12 +17,12 @@ _MONTH = r'(?P<month>jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|
 _DAY = r'\d{1,2}(?:st|nd|rd|th)?'
 _DAYS = rf'(?<!\d)(?P<days>{_DAY}(?:\s*(?:-|–|to|and|&|or)\s*{_DAY})*)'
 NAMED_DATES = [
-    re.compile(_DAYS + r'\s*(?:of\s+)?' + _MONTH + r',?\s*(?P<year>\d{4})(?!\d)', re.I),
-    re.compile(r'\b' + _MONTH + r'\s*' + _DAYS + r',?\s+(?P<year>\d{4})(?!\d)', re.I),
+    re.compile(_DAYS + r'[\s-]*(?:of\s+)?' + _MONTH + r'[\s,-]*(?P<year>\d{4})(?!\d)', re.I),
+    re.compile(r'\b' + _MONTH + r'[\s-]*' + _DAYS + r'[\s,-]+(?P<year>\d{4})(?!\d)', re.I),
 ]
 LINE_END = re.compile(r'(?:(?<=[.!?])\s+|\s*\n\s*)(?=[^a-z\s])')
 CLOCK_TIME = re.compile(r'\b\d{1,2}[:.]\d{2}\s*(?:[ap]\.?m\b)?|\b\d{1,2}\s*[ap]\.?m\b', re.I)
-ANY_DATE = re.compile(rf'{NUMERIC_DATE.pattern}|\b{_DAY}\s*(?:of\s+)?{_MONTH}(?!\w)|\b{_MONTH.replace("month", "month2")}\s*{_DAY}(?!\w)', re.I)
+ANY_DATE = re.compile(rf'{NUMERIC_DATE.pattern}|\b{_DAY}[\s-]*(?:of\s+)?{_MONTH}(?!\w)|\b{_MONTH.replace("month", "month2")}[\s-]*{_DAY}(?!\w)', re.I)
 
 def _plain(text) -> str:
     return " ".join(str(text).lower().split())
@@ -33,10 +33,9 @@ def _places(text: str, part: str) -> list[tuple[int, int]]:
     words = r'\s+'.join(re.escape(word) for word in part.split())
     return [match.span() for match in re.finditer(start + words + end, text, re.I)]
 
-def _whole_lines(text: str, quote: str, when: str) -> str:
+def _whole_lines(text: str, places: list[tuple[int, int]], when: str, quote: str) -> str:
     ends = [match.span() for match in LINE_END.finditer(text)]
     lines = list(zip([0] + [end for _, end in ends], [start for start, _ in ends] + [len(text)]))
-    places = _places(text, quote)
     shown = [i for i, (start, end) in enumerate(lines) if any(start < b and a < end for a, b in places)]
     if all(_plain(text[slice(*lines[i])]).strip(" .,;:!?") == _plain(when).strip(" .,;:!?") for i in shown):
         shown = sorted({near for i in shown for near in (i - 1, i, i + 1) if 0 <= near < len(lines)})
@@ -83,11 +82,20 @@ def _possible_days(when: str) -> list[date]:
         return []
     return list(dict.fromkeys(day for _, days in _numeric_dates(when) + _named_dates(when) for day in days))
 
+def _is_about(line: str, item: dict) -> bool:
+    line, quote = _plain(line), _plain(item["quote"])
+    return line in quote or quote in line
+
 def missed_dates(text: str, checked: list[dict]) -> list[str]:
     shown = {day for item in checked for day in item["days"]}
-    return list(dict.fromkeys(
-        _whole_lines(text, written, written) for written, days in _named_dates(text) + _numeric_dates(text)
-        if days and not shown.issuperset(days)))
+    missed = []
+    for written, days in dict(_named_dates(text) + _numeric_dates(text)).items():
+        same_day = [item for item in checked if set(item["days"]) & set(days)]
+        for place in _places(text, written):
+            line = _whole_lines(text, [place], written, written)
+            if days and not (shown.issuperset(days) and any(_is_about(line, item) for item in same_day)):
+                missed.append(line)
+    return list(dict.fromkeys(missed))
 
 def without_dates(summary: str) -> str:
     return " ".join(s for s in re.split(r'(?<=[.!?])\s+', summary.strip()) if not ANY_DATE.search(s))
@@ -101,7 +109,7 @@ def check_dates(found: list, text: str) -> tuple[list[dict], int]:
             continue
         days = _possible_days(when)
         checked[(_plain(what), _plain(when), tuple(days))] = {
-            "what": what or "Date", "quote": _whole_lines(text, quote, when), "when": when, "days": days}
+            "what": what or "Date", "quote": _whole_lines(text, _places(text, quote), when, quote), "when": when, "days": days}
     return list(checked.values()), left_out
 
 def one_row_per_day(dates: list[dict]) -> list[dict]:

@@ -100,7 +100,7 @@ class AetherBrain:
         self.reload_client()
 
     def reload_client(self):
-        key = get_setting("groq_api_key") or config.GROQ_API_KEY
+        key = get_setting("groq_api_key") or (config.GROQ_API_KEY if get_setting("key_removed") != "yes" else "")
 
         self.groq_client = None
         if key:

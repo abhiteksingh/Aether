@@ -5,6 +5,7 @@ import shutil
 
 def main():
     print("=== Aether Desktop Companion Builder ===")
+    os.chdir(os.path.dirname(os.path.abspath(__file__)))
 
     try:
         import PyInstaller
