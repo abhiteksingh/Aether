@@ -20,3 +20,6 @@ dist/
 understanding_changes.md
 
 docs/work/
+
+tests/
+.github/

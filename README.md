@@ -61,7 +61,7 @@ python -m pip install -r requirements.txt
 python main.py
 ```
 
-Click Aether, open Settings and paste your Groq key under **API key**. To run the tests: `python -m unittest discover tests`.
+Click Aether, open Settings and paste your Groq key under **API key**.
 
 ## License
 
