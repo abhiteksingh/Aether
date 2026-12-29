@@ -1,357 +1,471 @@
-from PyQt5.QtCore import Qt, pyqtSignal, QSize
-from PyQt5.QtGui import QColor
-from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
-                             QLineEdit, QPushButton, QScrollArea, QFrame, 
-                             QListWidget, QListWidgetItem, QGraphicsDropShadowEffect)
-from memory.history import get_recent_tasks
+import html
+import os
+import threading
+from datetime import datetime
+from PyQt5.QtCore import QSize, Qt, pyqtSignal
+from PyQt5.QtGui import QColor, QPalette
+from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget
+from memory.history import cancel_reminder, get_recent_tasks, get_upcoming_reminders, restore_reminder
+from tasks.file_manager import can_open, open_by_name, open_file
+from tasks.open_app import start_app
+from tasks.reminder import exact_time, friendly_time, set_reminder
+from tasks.search_scrapers import launch_search, open_url_in_browser
+from tasks.summarize_file import CAN_READ
+from ui.look import CardWindow, CloseButton, Face, GREY, IconButton, LinkRow, MINT, OneLine, Tile, layout_height, scroll_area
+
+
+def changed_on(timestamp: float, now: datetime = None) -> str:
+    try:
+        when = datetime.fromtimestamp(timestamp)
+    except (OSError, OverflowError, ValueError):
+        return "Unknown date"
+    days = ((now or datetime.now()).date() - when.date()).days
+    return {0: "Today", 1: "Yesterday"}.get(days, f"{when.day} {when:%b %Y}")
+
+
+def format_relative_time(timestamp_str: str) -> str:
+    try:
+        dt = datetime.strptime(timestamp_str, "%Y-%m-%d %H:%M:%S")
+        now = datetime.now()
+        diff = now - dt
+        seconds = int(diff.total_seconds())
+
+        if seconds < 60:
+            return "Just now"
+        elif seconds < 3600:
+            mins = seconds // 60
+            return f"{mins} min{'s' if mins != 1 else ''} ago"
+        elif seconds < 86400:
+            hours = seconds // 3600
+            return f"{hours} hr{'s' if hours != 1 else ''} ago"
+        elif seconds < 172800:
+            return "Yesterday"
+        else:
+            days = seconds // 86400
+            return f"{days} days ago"
+    except ValueError:
+        return timestamp_str.split(" ")[-1] if " " in timestamp_str else timestamp_str
+
 
 class TaskHistoryItem(QWidget):
-    """Ancient-styled card widget for history items with soft parchment colors."""
-    def __init__(self, task_type: str, query: str, response: str, timestamp: str, status: str, parent=None):
+    def __init__(self, query: str, response: str, timestamp: str, parent=None):
         super().__init__(parent)
-        
-        main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(6, 6, 6, 6)
-        
-        # Container frame
-        container = QFrame(self)
-        container.setObjectName("HistoryItemContainer")
-        
-        # Style status borders (Emerald Green for success, Muted Crimson for failure)
-        border_color = "#52b788" if status.upper() == "SUCCESS" else "#e63946"
-        bg_color = "rgba(20, 24, 28, 0.6)"
-        
-        container.setStyleSheet(f"""
-            QFrame#HistoryItemContainer {{
-                background-color: {bg_color};
-                border: 1px solid rgba(253, 240, 213, 0.08);
-                border-left: 4px solid {border_color};
-                border-radius: 8px;
-                padding: 10px;
-            }}
-        """)
-        
-        layout = QVBoxLayout(container)
-        layout.setContentsMargins(8, 6, 8, 6)
-        layout.setSpacing(6)
-        
-        # Header: Icon + Task Type + Timestamp
-        header_layout = QHBoxLayout()
-        header_layout.setContentsMargins(0, 0, 0, 0)
-        
-        icons = {
-            "open_app": "🔋 SUMMON APP",
-            "find_file": "🔮 SEEK RUNES",
-            "web_search": "☄️ ASTRAL QUERY",
-            "draft_text": "📜 SCROLL SCRIBE",
-            "set_reminder": "🔔 CHIME ALARM",
-            "summarize_file": "📖 SCROLL TRANSLATE",
-            "unknown": "💬 COMPANION TALK"
-        }
-        
-        task_label = QLabel(icons.get(task_type, f"⚙️ {task_type.title()}"), container)
-        task_label.setStyleSheet("color: #e09f3e; font-weight: 900; font-size: 11px; font-family: 'Segoe UI', Arial; letter-spacing: 0.5px;")
-        
-        time_label = QLabel(timestamp, container)
-        time_label.setStyleSheet("color: #888899; font-size: 10px; font-family: 'Consolas', monospace;")
-        time_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        
-        header_layout.addWidget(task_label)
-        header_layout.addWidget(time_label)
-        
-        # User query
-        query_label = QLabel(f"Query: \"{query}\"", container)
-        query_label.setStyleSheet("color: #fdf0d5; font-size: 12px; font-weight: bold;")
-        query_label.setWordWrap(True)
-        
-        # Companion response
-        resp_label = QLabel(response, container)
-        resp_label.setStyleSheet("color: #a2d2ff; font-size: 11px; font-style: italic; font-family: 'Segoe UI';")
-        resp_label.setWordWrap(True)
-        
-        layout.addLayout(header_layout)
-        layout.addWidget(query_label)
-        layout.addWidget(resp_label)
-        
-        main_layout.addWidget(container)
+        line = QHBoxLayout(self)
+        line.setContentsMargins(0, 0, 0, 0)
+        words = " ".join(query.split())
+        line.addWidget(OneLine(words[:1].upper() + words[1:], ""), 1)
+        when = QLabel(format_relative_time(timestamp))
+        when.setStyleSheet(f"color: {GREY}; font-size: 13px;")
+        line.addWidget(when)
+        tip = f"{query}\n{response[:200]}".strip()
+        self.setToolTip("<p>" + html.escape(tip).replace("\n", "<br>") + "</p>")
 
-class AetherPanel(QWidget):
+
+class ListRow(QWidget):
+    def __init__(self, title: str, detail: str, button: str, on_click, tip: str, quiet: bool = False, parent=None):
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 5, 0, 5)
+        layout.setSpacing(12)
+        text_layout = QVBoxLayout()
+        text_layout.setSpacing(1)
+        self.title = OneLine(" ".join(title.split()), "font-size: 15px; font-weight: 600;")
+        self.detail = OneLine(detail, f"color: {GREY}; font-size: 13px;", Qt.ElideMiddle)
+        text_layout.addWidget(self.title)
+        text_layout.addWidget(self.detail)
+        self.button = QPushButton(button)
+        self.button.setProperty("quiet", quiet)
+        self.button.setCursor(Qt.PointingHandCursor)
+        self.button.clicked.connect(lambda: on_click())
+        layout.addLayout(text_layout, 1)
+        layout.addWidget(self.button)
+        self.setToolTip("<p>" + html.escape(tip).replace("\n", "<br>") + "</p>")
+
+
+class ReminderRow(ListRow):
+    def __init__(self, reminder: dict, when: str, cancelled: bool, on_click, parent=None):
+        super().__init__(reminder["message"], when, "Undo" if cancelled else "Cancel", lambda: on_click(reminder),
+                         f"{reminder['message']}\n{reminder['details']}".strip(), True, parent)
+
+
+class NewReminderRow(ListRow):
+    def __init__(self, reminder: dict, on_save, parent=None):
+        message, when = reminder["message"], exact_time(reminder["when"])
+        super().__init__(message, when, "Save", lambda: on_save(reminder), f"{message}\n{when}", parent=parent)
+        self.detail.setStyleSheet("font-size: 14px; font-weight: 600;")
+        for label in (self.title, self.detail):
+            label.setWordWrap(True)
+
+
+class OpenRow(ListRow):
+    failed = pyqtSignal(str)
+
+    def __init__(self, title: str, detail: str, opener, tip: str, button: str = "Open", on_click=None,
+                 quiet: bool = False, parent=None):
+        self.opener = opener
+        super().__init__(title, detail, button, on_click or self.open, tip, quiet, parent)
+        self.failed.connect(self.show_problem)
+
+    def open(self):
+        threading.Thread(target=self._open, daemon=True).start()
+
+    def _open(self):
+        success, message = self.opener()
+        if not success:
+            try:
+                self.failed.emit(message)
+            except RuntimeError:
+                pass
+
+    def show_problem(self, message: str):
+        self.detail.setWordWrap(True)
+        self.detail.setText(message)
+        self.setToolTip(html.escape(message))
+
+
+class FileRow(OpenRow):
+    def __init__(self, file: dict, on_read=None, quiet: bool = False, parent=None):
+        path = file["path"]
+        button, on_click = "Open" if can_open(path) else "Show in folder", None
+        if on_read and os.path.splitext(path)[1].lower() in CAN_READ:
+            button, on_click = "Summarize", lambda: on_read(path)
+        super().__init__(file["name"], f"{changed_on(file['modified_time'])}, {os.path.dirname(path)}", lambda: open_file(path), path,
+                         button, on_click, quiet, parent)
+
+
+def _stack(widget: QWidget, space: int) -> QVBoxLayout:
+    layout = QVBoxLayout(widget)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(space)
+    return layout
+
+
+class AetherPanel(CardWindow):
     submitted = pyqtSignal(str)
     settings_clicked = pyqtSignal()
+    read_clicked = pyqtSignal(str)
+    choose_clicked = pyqtSignal()
+    snip_clicked = pyqtSignal()
+    last_clicked = pyqtSignal()
+    reminder_changed = pyqtSignal(dict, bool)
+    WIDTH, SIDE = 430, 24
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        
-        # Window properties
-        self.setWindowFlags(
-            Qt.FramelessWindowHint | 
-            Qt.WindowStaysOnTopHint | 
-            Qt.Tool | 
-            Qt.SubWindow
-        )
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setFixedSize(370, 500)
-        
-        # Main Layout
-        window_layout = QVBoxLayout(self)
-        window_layout.setContentsMargins(10, 10, 10, 10)
-        
-        # Weathered Slate/Amber Style Panel Container
-        self.container = QFrame(self)
-        self.container.setObjectName("PanelContainer")
-        self.container.setStyleSheet("""
-            QFrame#PanelContainer {
-                background-color: rgba(20, 24, 28, 0.96);
-                border: 2px solid #e09f3e;
-                border-radius: 16px;
-            }
-        """)
-        
-        # Warm amber glow drop shadow
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(20)
-        shadow.setColor(QColor(224, 159, 62, 160))
-        shadow.setOffset(0, 0)
-        self.container.setGraphicsEffect(shadow)
-        
-        container_layout = QVBoxLayout(self.container)
-        container_layout.setContentsMargins(18, 18, 18, 18)
-        container_layout.setSpacing(10)
-        
-        # --- Header Section ---
-        header_layout = QHBoxLayout()
-        
-        title_label = QLabel("AETHER", self.container)
-        title_label.setStyleSheet("""
-            color: #fdf0d5; 
-            font-size: 16px; 
-            font-weight: 900; 
-            font-family: 'Segoe UI', Arial;
-            letter-spacing: 2.5px;
-        """)
-        
-        # Status Layout
-        self.status_dot = QFrame(self.container)
-        self.status_dot.setFixedSize(10, 10)
-        
-        self.status_text = QLabel("Idle", self.container)
-        self.status_text.setStyleSheet("color: #aaaaaa; font-size: 11px; font-weight: bold; font-family: 'Segoe UI';")
-        
-        self.set_status("idle")
+        self.page = "start"
+        self.is_thinking = False
+        self.is_unread = False
+        self.before_problem = None
+        layout = _stack(self, 12)
+        layout.setContentsMargins(self.SIDE, 18, self.SIDE, 20)
 
-        status_layout = QHBoxLayout()
-        status_layout.setSpacing(6)
-        status_layout.addWidget(self.status_dot)
-        status_layout.addWidget(self.status_text)
-        
-        self.settings_btn = QPushButton("⚙️", self.container)
-        self.settings_btn.setToolTip("Configure API Keys")
-        self.settings_btn.setStyleSheet("""
-            QPushButton {
-                background: transparent;
-                border: none;
-                color: #e09f3e;
-                font-size: 14px;
-                padding: 2px;
-                cursor: pointer;
-            }
-            QPushButton:hover {
-                color: #ffffff;
-            }
-        """)
-        self.settings_btn.clicked.connect(self.settings_clicked.emit)
+        header = QHBoxLayout()
+        header.setSpacing(8)
+        self.back_button = IconButton("back", "Back to the start", self.go_to_start)
+        self.face = Face()
+        self.heading = QLabel()
+        self.heading.setStyleSheet("font-size: 19px; font-weight: 600;")
+        header.addWidget(self.back_button)
+        header.addWidget(self.face)
+        header.addWidget(self.heading, 1)
+        header.addWidget(IconButton("more", "Settings", self.settings_clicked.emit))
+        header.addWidget(CloseButton(self.close))
+        layout.addLayout(header)
 
-        header_layout.addWidget(title_label)
-        header_layout.addWidget(self.settings_btn)
-        header_layout.addStretch()
-        header_layout.addLayout(status_layout)
-        
-        # Dragon Magic HUD Bar
-        hud_bar = QLabel("DRAGON MAGIC: ACTIVE // GUARDIAN: STANDBY", self.container)
-        hud_bar.setStyleSheet("""
-            color: #e09f3e;
-            font-family: 'Consolas', monospace;
-            font-size: 10px;
-            font-weight: bold;
-            border: 1px solid rgba(224, 159, 62, 0.2);
-            border-radius: 4px;
-            padding: 4px 8px;
-            background-color: rgba(224, 159, 62, 0.05);
-        """)
-        hud_bar.setAlignment(Qt.AlignCenter)
-        
-        # Divider line
-        divider = QFrame(self.container)
-        divider.setFrameShape(QFrame.HLine)
-        divider.setStyleSheet("background-color: rgba(224, 159, 62, 0.2); max-height: 1px; border: none;")
-        
-        # --- Recent Activity Log Scroll Area ---
-        history_title = QLabel("ANCIENT SCROLL HISTORY", self.container)
-        history_title.setStyleSheet("color: #e09f3e; font-size: 10px; font-weight: 900; letter-spacing: 1px;")
-        
-        self.history_list = QListWidget(self.container)
-        self.history_list.setObjectName("HistoryList")
+        self.response = QWidget()
+        self.response_rows = _stack(self.response, 6)
+        self.response_label = QLabel()
+        self.response_label.setTextFormat(Qt.PlainText)
+        self.response_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.response_label.setWordWrap(True)
+        self.response_label.setStyleSheet("font-size: 15px;")
+        self.response_rows.addWidget(self.response_label)
+        self.choose_button = QPushButton("Choose file to summarize")
+        self.choose_button.setCursor(Qt.PointingHandCursor)
+        self.choose_button.clicked.connect(lambda: self.choose_clicked.emit())
+        self.choose_button.hide()
+        self.response_rows.addWidget(self.choose_button, 0, Qt.AlignLeft)
+        self.response_rows.addStretch()
+        self.answer_rows = []
+        self.response_scroll = scroll_area(self.response)
+        layout.addWidget(self.response_scroll)
+
+        self.start = QWidget()
+        start = _stack(self.start, 12)
+        title = QLabel("Show me something")
+        title.setStyleSheet("font-size: 23px; font-weight: 600;")
+        start.addWidget(title)
+        tiles = QHBoxLayout()
+        tiles.setSpacing(12)
+        self.file_tile = Tile("file", "Choose a file", True, self.choose_clicked.emit)
+        self.snip_tile = Tile("snip", "Snip", False, self.snip_clicked.emit)
+        tiles.addWidget(self.file_tile)
+        tiles.addWidget(self.snip_tile)
+        start.addLayout(tiles)
+        self.next_row = LinkRow("bell", self.show_coming_up)
+        start.addWidget(self.next_row)
+        layout.addWidget(self.start)
+
+        self.coming_up = QWidget()
+        coming_up = _stack(self.coming_up, 8)
+        self.no_reminders = QLabel("Nothing yet. Try “remind me tomorrow at 5 pm to pay the fees”.")
+        self.no_reminders.setWordWrap(True)
+        self.no_reminders.setStyleSheet(f"color: {GREY};")
+        self.reminder_rows = []
+        self.shown_reminders = None
+        self.cancelled = {}
+        self.reminders = QWidget()
+        self.reminders_layout = _stack(self.reminders, 0)
+        self.reminders_layout.addWidget(self.no_reminders)
+        self.reminders_layout.addStretch()
+        self.reminders_scroll = scroll_area(self.reminders)
+        coming_up.addWidget(self.reminders_scroll)
+        self.recent_label = QLabel("Recent requests")
+        self.recent_label.setStyleSheet("font-size: 15px; font-weight: 600;")
+        self.recent_label.setContentsMargins(0, 8, 0, 0)
+        coming_up.addWidget(self.recent_label)
+        self.history_list = QListWidget()
         self.history_list.setSelectionMode(QListWidget.NoSelection)
         self.history_list.setFocusPolicy(Qt.NoFocus)
-        self.history_list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
+        self.history_list.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.history_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.history_list.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        
-        self.history_list.setStyleSheet("""
-            QListWidget#HistoryList {
-                background: transparent;
-                border: none;
-            }
-        """)
-        
-        self.history_list.verticalScrollBar().setStyleSheet("""
-            QScrollBar:vertical {
-                background: rgba(0, 0, 0, 0.3);
-                width: 8px;
-                border-radius: 4px;
-                margin: 0px;
-            }
-            QScrollBar::handle:vertical {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #e09f3e, stop:1 #b5833f);
-                min-height: 20px;
-                border-radius: 4px;
-            }
-            QScrollBar::handle:vertical:hover {
-                background: #f4a261;
-            }
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
-                background: none;
-                border: none;
-                height: 0px;
-            }
-            QScrollBar::up-arrow:vertical, QScrollBar::down-arrow:vertical {
-                background: none;
-                border: none;
-            }
-        """)
+        coming_up.addWidget(self.history_list)
+        layout.addWidget(self.coming_up)
 
-        # --- Bottom Input Bar ---
-        input_layout = QHBoxLayout()
-        input_layout.setSpacing(8)
-        
-        self.input_field = QLineEdit(self.container)
-        self.input_field.setPlaceholderText("Command Aether (e.g. open chrome)...")
-        self.input_field.setStyleSheet("""
-            QLineEdit {
-                background-color: rgba(0, 0, 0, 0.5);
-                border: 1px solid rgba(224, 159, 62, 0.4);
-                border-radius: 8px;
-                color: #fdf0d5;
-                padding: 8px 12px;
-                font-size: 13px;
-                font-family: 'Segoe UI';
-            }
-            QLineEdit:focus {
-                border: 2px solid #f4a261;
-                background-color: rgba(0, 0, 0, 0.7);
-            }
-        """)
+        self.last_row = LinkRow("file", self.last_clicked.emit)
+        self.last_row.hide()
+        layout.addWidget(self.last_row)
+
+        bar = QFrame()
+        bar.setObjectName("bar")
+        bar.setFixedHeight(50)
+        line = QHBoxLayout(bar)
+        line.setContentsMargins(0, 0, 7, 0)
+        self.input_field = QLineEdit()
+        self.input_field.setPlaceholderText("Type a request")
+        colours = self.input_field.palette()
+        colours.setColor(QPalette.PlaceholderText, QColor("#b9c5c3"))
+        self.input_field.setPalette(colours)
         self.input_field.returnPressed.connect(self.submit_command)
-        
-        self.send_btn = QPushButton("COMMUNE", self.container)
-        self.send_btn.setStyleSheet("""
-            QPushButton {
-                background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #f4a261, stop:1 #e09f3e);
-                border: 1px solid rgba(253, 240, 213, 0.2);
-                border-radius: 8px;
-                color: #14181c;
-                font-weight: 900;
-                font-size: 11px;
-                padding: 8px 16px;
-                font-family: 'Segoe UI';
-                text-transform: uppercase;
-                letter-spacing: 0.5px;
-            }
-            QPushButton:hover {
-                background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffffff, stop:1 #f4a261);
-            }
-            QPushButton:pressed {
-                background-color: #e09f3e;
-            }
-        """)
-        self.send_btn.clicked.connect(self.submit_command)
-        
-        input_layout.addWidget(self.input_field)
-        input_layout.addWidget(self.send_btn)
-        
-        # Assemble layouts
-        container_layout.addLayout(header_layout)
-        container_layout.addWidget(hud_bar)
-        container_layout.addWidget(divider)
-        container_layout.addWidget(history_title)
-        container_layout.addWidget(self.history_list)
-        container_layout.addLayout(input_layout)
-        
-        window_layout.addWidget(self.container)
+        line.addWidget(self.input_field, 1)
+        line.addWidget(IconButton("send", "Send", self.submit_command, MINT, 36))
+        layout.addWidget(bar)
+
         self.reload_history()
+        self.reload_reminders()
+        self.go_to("start")
+
+    def go_to(self, page: str):
+        self.page = page
+        self.heading.setText("Coming up" if page == "coming up" else "Aether")
+        self.back_button.setVisible(page != "start")
+        self.face.setVisible(page != "coming up")
+        self.start.setVisible(page == "start")
+        self.coming_up.setVisible(page == "coming up")
+        self.response_scroll.setVisible(page == "answer" or self.before_problem is not None)
+        self.fit()
+
+    def go_to_start(self):
+        self.response_label.clear()
+        self.before_problem = None
+        self.is_unread = False
+        self.fill_rows([])
+        self.go_to("start")
+
+    def show_coming_up(self):
+        self.go_to_start()
+        self.go_to("coming up")
+
+    def open_again(self):
+        if not (self.is_thinking or self.is_unread or self.answer_rows or not self.choose_button.isHidden()):
+            self.go_to_start()
+
+    def make_way(self):
+        if self.isVisible():
+            self.hide()
+            self.is_unread = self.page == "answer"
+
+    def forget(self):
+        self.input_field.clear()
+        self.set_last("")
+        self.go_to_start()
+
+    def set_last(self, name: str):
+        self.last_row.set_words(name, "Open it again")
+        self.last_row.setVisible(bool(name))
+        self.fit()
+
+    def fit(self):
+        self.measure()
+        inside = self.WIDTH - 2 * self.SIDE
+        for area, content, most in ((self.response_scroll, self.response, 330), (self.reminders_scroll, self.reminders, 270)):
+            area.setFixedHeight(min(layout_height(content.layout(), inside), most))
+        size = QSize(self.WIDTH, layout_height(self.layout(), self.WIDTH))
+        if self.aether and not self.was_dragged:
+            self.place_beside(self.aether, size)
+        else:
+            self.resize_card(size)
+
+    def align_to_widget(self, aether: QWidget):
+        self.aether = aether
+        self.was_dragged = False
+        self.fit()
+
+    def set_response(self, text: str):
+        clean = text.strip() if text else "Done."
+        self.response_label.setText(clean)
+        self.before_problem = None
+        self.is_unread = not self.isVisible()
+        self.fill_rows([])
+        self.go_to("answer")
+
+    def show_problem(self, text: str):
+        if self.before_problem is None:
+            self.before_problem = self.response_label.text()
+        self.response_label.setText(text)
+        self.is_unread = not self.isVisible()
+        self.go_to(self.page)
+
+    def clear_problem(self):
+        if self.before_problem is not None:
+            self.response_label.setText(self.before_problem)
+            self.before_problem = None
+            self.is_unread = False
+            self.go_to(self.page)
+
+    def show_files(self, files: list[dict], to_read: bool = False, choose: bool = False):
+        self.fill_rows([FileRow(file, self.read_clicked.emit if to_read else None, len(files) > 1) for file in files])
+        self.choose_button.setVisible(choose)
+        self.go_to("answer")
+
+    def fill_rows(self, rows: list[ListRow]):
+        self.choose_button.hide()
+        for row in self.answer_rows:
+            row.hide()
+            row.deleteLater()
+        self.answer_rows = []
+        for row in rows:
+            self.add_row(row)
+
+    def add_row(self, row: ListRow):
+        if isinstance(row, OpenRow):
+            row.failed.connect(lambda: self.fit())
+        self.answer_rows.append(row)
+        self.response_rows.insertWidget(len(self.answer_rows), row)
+        row.show()
+
+    def show_offers(self, offers: list[dict]):
+        kinds = {"app": ("App on this PC", start_app), "site": ("Website", open_url_in_browser),
+                 "folder": ("Folder", lambda name: open_by_name(name)[:2]),
+                 "google": ("Search on Google", launch_search), "youtube": ("Search on YouTube", lambda words: launch_search(words, "youtube")),
+                 "amazon": ("Search on Amazon", lambda words: launch_search(words, "amazon"))}
+        for offer in offers:
+            (kind, name), = offer.items()
+            detail, opener = kinds[kind]
+            self.add_row(OpenRow(name, detail, lambda opener=opener, name=name: opener(name), name,
+                                 "Search" if detail.startswith("Search") else "Open", quiet=len(offers) > 1))
+        self.go_to("answer")
+
+    def show_reminder(self, reminder: dict):
+        self.add_row(NewReminderRow(reminder, self.save_reminder))
+        self.go_to("answer")
+
+    def save_reminder(self, reminder: dict):
+        if reminder["when"] <= datetime.now():
+            self.set_response("That time has already passed. Please type the reminder again.")
+            return
+        try:
+            answer = set_reminder(reminder["when"], reminder["message"])
+        except Exception as e:
+            print(f"Saving the reminder failed: {type(e).__name__}")
+            self.show_problem("I couldn't save that reminder. Please try again.")
+            return
+        self.set_response(answer)
+        self.reload_reminders()
 
     def set_status(self, state: str):
-        """Sets status dot colors and texts matching dragon companion actions."""
-        state = state.lower()
-        if state == "listening":
-            self.status_dot.setStyleSheet("background-color: #e76f51; border-radius: 5px; border: 1px solid #ffffff;")
-            self.status_text.setText("COMMUNING...")
-            self.status_text.setStyleSheet("color: #e76f51; font-size: 11px; font-weight: 900; font-family: 'Consolas', monospace;")
-        elif state == "thinking":
-            self.status_dot.setStyleSheet("background-color: #bb94ec; border-radius: 5px; border: 1px solid #ffffff;")
-            self.status_text.setText("MEDITATING...")
-            self.status_text.setStyleSheet("color: #bb94ec; font-size: 11px; font-weight: 900; font-family: 'Consolas', monospace;")
-        elif state == "working":
-            self.status_dot.setStyleSheet("background-color: #e09f3e; border-radius: 5px; border: 1px solid #ffffff;")
-            self.status_text.setText("CASTING...")
-            self.status_text.setStyleSheet("color: #e09f3e; font-size: 11px; font-weight: 900; font-family: 'Consolas', monospace;")
-        else: # idle
-            self.status_dot.setStyleSheet("background-color: #52b788; border-radius: 5px; border: 1px solid #ffffff;")
-            self.status_text.setText("DRAGON STANDBY")
-            self.status_text.setStyleSheet("color: #aaaaaa; font-size: 11px; font-weight: 700; font-family: 'Segoe UI';")
+        self.is_thinking = state == "thinking"
+        if self.is_thinking:
+            self.set_response("Thinking…")
 
     def reload_history(self):
-        """Fetches recent tasks and populates the scroll area history list."""
-        self.history_list.clear()
-        
         try:
-            tasks = get_recent_tasks(limit=7)
-            if not tasks:
-                item = QListWidgetItem(self.history_list)
-                label = QLabel("The dragon is quiet. Ask Aether to help you!", self.history_list)
-                label.setStyleSheet("color: #777785; font-size: 12px; font-style: italic; padding: 20px;")
-                label.setAlignment(Qt.AlignCenter)
-                item.setSizeHint(QSize(300, 60))
-                self.history_list.setItemWidget(item, label)
-                return
-                
-            for task in tasks:
-                item = QListWidgetItem(self.history_list)
-                time_str = task["timestamp"]
-                try:
-                    time_parts = time_str.split(" ")
-                    if len(time_parts) == 2:
-                        date_parts = time_parts[0].split("-")
-                        if len(date_parts) == 3:
-                            time_str = f"{date_parts[1]}/{date_parts[2]} {time_parts[1][:5]}"
-                except Exception:
-                    pass
-                    
-                widget = TaskHistoryItem(
-                    task_type=task["task_type"],
-                    query=task["query"],
-                    response=task["response"],
-                    timestamp=time_str,
-                    status=task["status"],
-                    parent=self.history_list
-                )
-                item.setSizeHint(widget.sizeHint())
-                self.history_list.addItem(item)
-                self.history_list.setItemWidget(item, widget)
-                
-            self.history_list.scrollToTop()
+            tasks = get_recent_tasks(limit=3)
         except Exception as e:
             print(f"Error loading task history: {str(e)}")
+            return
+        self.history_list.clear()
+        for task in tasks:
+            item = QListWidgetItem(self.history_list)
+            item.setSizeHint(QSize(100, 32))
+            self.history_list.setItemWidget(item, TaskHistoryItem(task["query"], task["response"], task["timestamp"]))
+        self.history_list.setFixedHeight(32 * len(tasks))
+        for widget in (self.recent_label, self.history_list):
+            widget.setVisible(bool(tasks))
+        self.fit()
+
+    def reload_reminders(self):
+        try:
+            reminders = get_upcoming_reminders(datetime.now())
+        except Exception as e:
+            print(f"Loading reminders failed: {e}")
+            return
+        for reminder in reminders:
+            self.cancelled.pop(reminder["id"], None)
+        reminders = sorted(reminders + list(self.cancelled.values()), key=lambda r: r["due_at"])
+        rows = []
+        for reminder in reminders:
+            is_cancelled = reminder["id"] in self.cancelled
+            when = friendly_time(reminder["due_at"])
+            rows.append((reminder, "Cancelled" if is_cancelled else when[0].upper() + when[1:], is_cancelled))
+        if rows == self.shown_reminders:
+            return
+        self.shown_reminders = rows
+        for row in self.reminder_rows:
+            row.hide()
+            row.deleteLater()
+        self.reminder_rows = [
+            ReminderRow(reminder, when, is_cancelled, self.undo_cancel if is_cancelled else self.cancel_reminder)
+            for reminder, when, is_cancelled in rows]
+        for position, row in enumerate(self.reminder_rows):
+            self.reminders_layout.insertWidget(position, row)
+            row.show()
+        self.no_reminders.setVisible(not rows)
+        coming = [(reminder["message"], when) for reminder, when, is_cancelled in rows if not is_cancelled]
+        if coming:
+            more = f", and {len(coming) - 1} more" if len(coming) > 1 else ""
+            self.next_row.set_words(coming[0][0], coming[0][1] + more)
+        else:
+            self.next_row.set_words("Nothing coming up", "Your reminders will be here")
+        self.fit()
+
+    def cancel_reminder(self, reminder: dict):
+        try:
+            if cancel_reminder(reminder["id"], datetime.now()):
+                self.cancelled[reminder["id"]] = reminder
+                self.reminder_changed.emit(reminder, False)
+        except Exception as e:
+            print(f"Cancelling the reminder failed: {e}")
+            self.show_problem("I couldn't cancel that reminder. Please try again.")
+            return
+        self.clear_problem()
+        self.reload_reminders()
+
+    def forget_cancelled(self):
+        self.cancelled.clear()
+        self.reload_reminders()
+
+    def undo_cancel(self, reminder: dict):
+        try:
+            restore_reminder(reminder)
+        except Exception as e:
+            print(f"Saving the reminder again failed: {e}")
+            self.show_problem("I couldn't bring that reminder back. Please try again.")
+            return
+        self.clear_problem()
+        self.cancelled.pop(reminder["id"], None)
+        self.reminder_changed.emit(reminder, True)
+        self.reload_reminders()
 
     def submit_command(self):
         text = self.input_field.text().strip()
@@ -359,26 +473,9 @@ class AetherPanel(QWidget):
             self.input_field.clear()
             self.submitted.emit(text)
 
-    def align_to_widget(self, widget_pos, widget_size):
-        """Anchors the HUD panel next to the companion's current position."""
-        from PyQt5.QtWidgets import QApplication
-        
-        screen = QApplication.primaryScreen().geometry()
-        
-        x = widget_pos.x() - self.width() - 8
-        y = widget_pos.y() + widget_size.height() - self.height()
-        
-        if x < 0:
-            x = widget_pos.x() + widget_size.width() + 8
-            
-        if y < 0:
-            y = 10
-            
-        if y + self.height() > screen.height():
-            y = screen.height() - self.height() - 50
-            
-        self.move(x, y)
-        
     def showEvent(self, event):
-        self.reload_history()
+        if not event.spontaneous():
+            self.is_unread = False
+            self.reload_history()
+            self.forget_cancelled()
         super().showEvent(event)

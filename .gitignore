@@ -1,27 +1,22 @@
-# Exclude environment variables and API keys
 .env
 
-# Exclude task history database
-memory/history.db
 history.db
 
-# Python compilation artifacts
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
 
-# Operating system files
 Thumbs.db
 Desktop.ini
 
-# PyInstaller build artifacts
 build/
 dist/
+*.spec
 
-# Compiled executables and installers
 *.exe
 *.msi
 
-# Personal documentation
 understanding_changes.md
+
+docs/work/

@@ -5,26 +5,18 @@ import shutil
 
 def main():
     print("=== Aether Desktop Companion Builder ===")
-    
-    # 1. Install pyinstaller if not present
+
     try:
         import PyInstaller
     except ImportError:
         print("PyInstaller not found. Installing via pip...")
         subprocess.check_call([sys.executable, "-m", "pip", "install", "pyinstaller"])
-        
+
     print("Preparing build folders...")
-    # Clear previous build/dist folders
     for folder in ["build", "dist"]:
         if os.path.exists(folder):
-            try:
-                shutil.rmtree(folder)
-            except Exception as e:
-                print(f"Warning: Could not clear existing folder {folder}: {e}")
-            
-    # 2. Run PyInstaller command
-    # We build with --onedir for fast startup, and --noconsole to hide cmd window.
-    # We run as python -m PyInstaller to bypass PATH variable issues on Windows.
+            shutil.rmtree(folder)
+
     pyinstaller_cmd = [
         sys.executable,
         "-m",
@@ -36,7 +28,7 @@ def main():
         "--name", "AetherCompanion",
         "main.py"
     ]
-    
+
     print(f"Running command: {' '.join(pyinstaller_cmd)}")
     try:
         subprocess.check_call(pyinstaller_cmd)

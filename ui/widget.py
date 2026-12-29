@@ -1,256 +1,306 @@
 import os
 import math
-import random
-import threading
-import winsound
-from PyQt5.QtCore import Qt, QPoint, pyqtSignal, QTimer, QSize
-from PyQt5.QtGui import QPixmap, QIcon, QMouseEvent, QImage, QColor, QMovie
-from PyQt5.QtWidgets import QWidget, QLabel, QVBoxLayout, QMenu, QSystemTrayIcon, QAction
-from utils.config import AETHER_IDLE_PATH, AETHER_READY_PATH, AETHER_CHARGING_PATH, BASE_DIR
+import time
+from PyQt5.QtCore import Qt, QEasingCurve, QPoint, QRect, pyqtSignal, QTimer, QThread, QVariantAnimation
+from PyQt5.QtGui import QPainter, QPixmap, QIcon, QMouseEvent, QImage
+from PyQt5.QtWidgets import QApplication, QWidget, QLabel, QVBoxLayout, QSystemTrayIcon, QAction
+from utils.config import (
+    AETHER_ICON_ICO, AETHER_IDLE_MP4, AETHER_READY_MP4, AETHER_PROCESSING_MP4, AETHER_ERROR_MP4
+)
+from ui.look import new_menu
+from ui.sounds import play_sound
+from utils.hotkeys import PANEL_KEYS, SNIP_KEYS
 
-class SoundEffectThread(threading.Thread):
-    """Plays Windows standard system WAV sounds asynchronously to prevent UI blocks."""
-    def __init__(self, effect_type: str):
+try:
+    import cv2
+    import numpy as np
+    HAS_VIDEO_DEPENDENCIES = True
+except ImportError:
+    HAS_VIDEO_DEPENDENCIES = False
+
+
+ROBOT_AREA = slice(310, 1575)
+ROBOT_HEIGHT = 186
+THINKING_TURN = 825
+THINKING_LIMIT = 60000
+DRAG_DISTANCE = 6
+MOOD_VIDEOS = {"idle": AETHER_IDLE_MP4, "ready": AETHER_READY_MP4, "processing": AETHER_PROCESSING_MP4, "error": AETHER_ERROR_MP4}
+FADE_STEP = 0.2
+
+def cut_out_robot(frame, height: int) -> QImage:
+    robot = frame[ROBOT_AREA]
+    robot = cv2.resize(robot, (robot.shape[1] // 2, robot.shape[0] // 2), interpolation=cv2.INTER_AREA)
+    _, bright = cv2.threshold(np.max(robot, axis=2), 4, 255, cv2.THRESH_BINARY)
+    bright = cv2.morphologyEx(bright, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    outlines, _ = cv2.findContours(bright, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    body = np.zeros_like(bright)
+    cv2.drawContours(body, [line for line in outlines if cv2.contourArea(line) > 100], -1, 255, cv2.FILLED)
+    body = cv2.erode(body, np.ones((3, 3), np.uint8))
+
+    size = (round(robot.shape[1] * height / robot.shape[0]), height)
+    small = cv2.resize(cv2.bitwise_and(robot, robot, mask=body), size, interpolation=cv2.INTER_AREA)
+    alpha = cv2.resize(body, size, interpolation=cv2.INTER_AREA)
+    pixels = np.dstack([np.minimum(small, alpha[:, :, None]), alpha])
+    return QImage(pixels.tobytes(), size[0], height, size[0] * 4, QImage.Format_ARGB32_Premultiplied).copy()
+
+
+class AnimationCacheLoader(QThread):
+    state_loaded = pyqtSignal(str, list)
+
+    def __init__(self, height: int):
         super().__init__()
-        self.effect_type = effect_type
-        self.daemon = True
+        self.height = height
 
     def run(self):
-        try:
-            system_root = os.environ.get("SystemRoot", "C:\\Windows")
-            
-            if self.effect_type == "processing":
-                # A quick, subtle notification click sound
-                sound_path = os.path.join(system_root, "Media", "Windows Navigation Start.wav")
-                if os.path.exists(sound_path):
-                    winsound.PlaySound(sound_path, winsound.SND_FILENAME | winsound.SND_ASYNC)
-                else:
-                    winsound.PlaySound("SystemDefault", winsound.SND_ALIAS | winsound.SND_ASYNC)
-                    
-            elif self.effect_type == "ready":
-                # Magical upward chime (Windows Feed Discovered or Speech On)
-                sound_path = os.path.join(system_root, "Media", "Windows Feed Discovered.wav")
-                if not os.path.exists(sound_path):
-                    sound_path = os.path.join(system_root, "Media", "Speech On.wav")
-                
-                if os.path.exists(sound_path):
-                    winsound.PlaySound(sound_path, winsound.SND_FILENAME | winsound.SND_ASYNC)
-                else:
-                    winsound.PlaySound("SystemQuestion", winsound.SND_ALIAS | winsound.SND_ASYNC)
-                    
-            elif self.effect_type == "relax":
-                # Magical soft power-down (Speech Sleep)
-                sound_path = os.path.join(system_root, "Media", "Speech Sleep.wav")
-                if os.path.exists(sound_path):
-                    winsound.PlaySound(sound_path, winsound.SND_FILENAME | winsound.SND_ASYNC)
-                else:
-                    winsound.PlaySound("SystemAsterisk", winsound.SND_ALIAS | winsound.SND_ASYNC)
-        except Exception:
-            pass
+        if not HAS_VIDEO_DEPENDENCIES:
+            return
+
+        for state, path in MOOD_VIDEOS.items():
+            if not path.exists():
+                continue
+
+            frames = []
+            try:
+                cap = cv2.VideoCapture(str(path))
+                if not cap.isOpened():
+                    continue
+
+                while True:
+                    ret, frame = cap.read()
+                    if not ret or frame is None:
+                        break
+
+                    frames.append(cut_out_robot(frame, self.height))
+
+                cap.release()
+            except Exception as e:
+                print(f"Error loading animation state '{state}': {e}")
+                continue
+
+            self.state_loaded.emit(state, frames)
+
 
 class AetherWidget(QWidget):
     clicked = pyqtSignal()
     moved = pyqtSignal()
-    double_clicked = pyqtSignal()
+    file_dropped = pyqtSignal(str)
+    screen_snip_requested = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        
-        # Transparent borderless overlay setup
+
         self.setWindowFlags(
-            Qt.FramelessWindowHint | 
-            Qt.WindowStaysOnTopHint | 
-            Qt.Tool | 
-            Qt.SubWindow
+            Qt.FramelessWindowHint |
+            Qt.WindowStaysOnTopHint |
+            Qt.Tool
         )
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_NoSystemBackground, True)
-        
+
+        self.setAcceptDrops(True)
+
         self.drag_position = QPoint()
-        
-        # Setup UI
+
         self.layout = QVBoxLayout(self)
         self.layout.setContentsMargins(0, 0, 0, 0)
-        
+
         self.label = QLabel(self)
         self.label.setAlignment(Qt.AlignCenter)
         self.layout.addWidget(self.label)
-        
-        self.setFixedSize(140, 140)
-        
-        # Keep track of positioning coordinates
+
+        self.widget_size = 200
+        self.setFixedSize(self.widget_size, self.widget_size)
+
         self.base_x = 0
         self.base_y = 0
-        
-        # State Management
-        self.current_state = "idle"  # idle, processing, ready, sleep
+
+        self.home = None
+        self.walk = QVariantAnimation(self)
+        self.walk.setDuration(260)
+        self.walk.setEasingCurve(QEasingCurve.InOutQuad)
+        self.walk.valueChanged.connect(self.stand_at)
+        self.walk.finished.connect(self.arrive)
+
+        self.current_state = "idle"
         self.dragging = False
-        self.shaking = False
-        
-        # Animation parameters
+
         self.bob_angle = 0.0
-        
-        # Animation Timers
+
         self.bob_timer = QTimer(self)
         self.bob_timer.timeout.connect(self.bob_aether)
-        self.bob_timer.start(40)  # ~25 fps bobbing
-        
-        self.shake_timer = QTimer(self)
-        self.shake_timer.timeout.connect(self.shake_aether)
-        
-        # Load Sprite
+        self.bob_timer.start(40)
+
+        self.cap = None
+        self.video_timer = QTimer(self)
+        self.video_timer.timeout.connect(self.play_video_frame)
+        self.pixel_ratio = max(screen.devicePixelRatio() for screen in QApplication.screens())
+        self.frame = None
+        self.old_frame = None
+        self.fade = 1.0
+
+        self.mood_timer = QTimer(self)
+        self.mood_timer.setSingleShot(True)
+        self.mood_timer.timeout.connect(self.relax)
+
+        self.next_mood = None
+        self.thinking_since = 0.0
+        self.turn_timer = QTimer(self)
+        self.turn_timer.setSingleShot(True)
+        self.turn_timer.timeout.connect(self.stop_thinking)
+
+        self.animations_cache = {}
+        self.current_frame_idx = 0
+
         self.load_sprite()
-        
-        # System Tray Icon Setup
+
+        self.cache_loader = AnimationCacheLoader(round(ROBOT_HEIGHT * self.pixel_ratio))
+        self.cache_loader.state_loaded.connect(self.on_state_loaded)
+        self.cache_loader.start()
+
+        self.asleep = False
         self.setup_tray()
-        
-        # Set size and position to bottom right of screen
+
         self.resize_and_position()
-        
+
         self.setWindowOpacity(0.95)
         self.setCursor(Qt.PointingHandCursor)
-        self.hovering = False
+
+    def on_state_loaded(self, state: str, q_images: list):
+        pixmaps = []
+        for img in q_images:
+            pixmaps.append(self.as_pixmap(img))
+        self.animations_cache[state] = pixmaps
+
+        if state == self.current_state:
+            self.load_sprite()
+
+    def set_mood(self, state: str):
+        self.mood_timer.stop()
+        self.turn_timer.stop()
+        self.current_state = state
+        self.load_sprite()
 
     def load_sprite(self):
-        """Loads appropriate sprite path depending on the current state."""
-        sprite_path = AETHER_IDLE_PATH
-        if self.current_state == "ready" and os.path.exists(AETHER_READY_PATH):
-            sprite_path = AETHER_READY_PATH
-        elif self.current_state == "processing" and os.path.exists(AETHER_CHARGING_PATH):
-            sprite_path = AETHER_CHARGING_PATH
-            
-        # Try loading animated GIF if it exists
-        gif_path = sprite_path.with_suffix(".gif")
-        if os.path.exists(gif_path):
-            if hasattr(self, "movie") and self.movie:
-                self.movie.stop()
-                self.movie = None
-                
-            self.movie = QMovie(str(gif_path))
-            self.movie.setScaledSize(QSize(130, 130))
-            self.label.setMovie(self.movie)
-            self.movie.start()
-            self.label.setStyleSheet("")
-            self.label.setText("")
-        elif os.path.exists(sprite_path):
-            if hasattr(self, "movie") and self.movie:
-                self.movie.stop()
-                self.movie = None
-                
-            pixmap = QPixmap(str(sprite_path))
-            pixmap = self.make_image_transparent(pixmap)
-            scaled_pixmap = pixmap.scaled(130, 130, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            self.label.setPixmap(scaled_pixmap)
-            self.label.setStyleSheet("")
-            self.label.setText("")
-        else:
-            # Fallback if image is missing: render a nice text orb
-            color = "#e09f3e" if self.current_state == "ready" else "#ff9f1c" if self.current_state == "processing" else "#52b788"
-            self.label.setStyleSheet(f"""
-                background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {color}, stop:1 #3a506b);
-                border: 2px solid #ffffff;
-                border-radius: 50px;
-                color: #ffffff;
-                font-weight: bold;
-                font-family: 'Segoe UI';
-                font-size: 13px;
-            """)
-            self.label.setText("Ready" if self.current_state == "ready" else "Processing" if self.current_state == "processing" else "Hey Aether!")
-            self.label.setAlignment(Qt.AlignCenter)
-            self.label.setFixedSize(100, 100)
+        self.current_frame_idx = 0
+        self.release_video()
+        if self.frame is not None:
+            self.old_frame, self.fade = self.frame, 0.0
+        self.label.setStyleSheet("")
+        self.label.setText("")
+        self.label.setFixedSize(self.widget_size, self.widget_size)
 
-    def make_image_transparent(self, pixmap: QPixmap, threshold: int = 40) -> QPixmap:
-        """
-        Keys out the dark background from a QPixmap to make it transparent,
-        using a flood-fill (BFS) algorithm starting from the outer boundary
-        pixels to ensure inner black features (like dark eyes/scales) are not eroded.
-        """
-        image = pixmap.toImage().convertToFormat(QImage.Format_ARGB32)
-        width, height = image.width(), image.height()
-        
-        # Sample background color from top-left corner
-        bg_color = image.pixelColor(0, 0)
-        bg_r, bg_g, bg_b = bg_color.red(), bg_color.green(), bg_color.blue()
-        
-        is_bg_dark = (bg_r < 45 and bg_g < 45 and bg_b < 45)
-        
-        # 2D list for fast visited-pixel tracking
-        visited = [[False] * height for _ in range(width)]
-        queue = []
-        
-        # Add all border pixels to start the BFS
-        # Top and bottom edges
-        for x in range(width):
-            queue.append((x, 0))
-            visited[x][0] = True
-            queue.append((x, height - 1))
-            visited[x][height - 1] = True
-        # Left and right edges
-        for y in range(1, height - 1):
-            queue.append((0, y))
-            visited[0][y] = True
-            queue.append((width - 1, y))
-            visited[width - 1][y] = True
-            
-        # BFS loop to flood fill background transparency
-        while queue:
-            x, y = queue.pop(0)
-            
-            c = image.pixelColor(x, y)
-            r, g, b = c.red(), c.green(), c.blue()
-            
-            dist = math.sqrt((r - bg_r)**2 + (g - bg_g)**2 + (b - bg_b)**2)
-            dist_black = math.sqrt(r**2 + g**2 + b**2)
-            
-            if dist < threshold or (is_bg_dark and dist_black < threshold):
-                # Turn background pixel transparent
-                image.setPixelColor(x, y, QColor(0, 0, 0, 0))
-                
-                # Check 4-directional neighbors
-                for dx, dy in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
-                    nx, ny = x + dx, y + dy
-                    if 0 <= nx < width and 0 <= ny < height:
-                        if not visited[nx][ny]:
-                            visited[nx][ny] = True
-                            queue.append((nx, ny))
-                            
-        return QPixmap.fromImage(image)
+        if self.current_state in self.animations_cache:
+            self.video_timer.start(33)
+            return
+
+        path = MOOD_VIDEOS[self.current_state]
+        if HAS_VIDEO_DEPENDENCIES and path.exists():
+            self.cap = cv2.VideoCapture(str(path))
+            if self.cap.isOpened():
+                self.video_timer.start(33)
+                return
+            self.release_video()
+        self.load_fallback_sprite()
+
+    def next_frame(self) -> QPixmap | None:
+        frames = self.animations_cache.get(self.current_state)
+        if frames:
+            self.current_frame_idx = (self.current_frame_idx + 1) % len(frames)
+            return frames[self.current_frame_idx]
+        if not self.cap:
+            return None
+        ok, frame = self.cap.read()
+        if not ok:
+            self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+            ok, frame = self.cap.read()
+        return self.as_pixmap(cut_out_robot(frame, round(ROBOT_HEIGHT * self.pixel_ratio))) if ok else None
+
+    def as_pixmap(self, image: QImage) -> QPixmap:
+        pixmap = QPixmap.fromImage(image)
+        pixmap.setDevicePixelRatio(self.pixel_ratio)
+        return pixmap
+
+    def play_video_frame(self):
+        frame = self.next_frame()
+        if frame is None:
+            self.release_video()
+            self.load_fallback_sprite()
+            return
+        if self.old_frame is not None:
+            self.fade = min(1.0, self.fade + FADE_STEP)
+            mixed = QPixmap(frame.size())
+            mixed.setDevicePixelRatio(self.pixel_ratio)
+            mixed.fill(Qt.transparent)
+            painter = QPainter(mixed)
+            painter.drawPixmap(0, 0, self.old_frame)
+            painter.setCompositionMode(QPainter.CompositionMode_Source)
+            painter.setOpacity(self.fade)
+            painter.drawPixmap(0, 0, frame)
+            painter.end()
+            frame = mixed
+            if self.fade == 1.0:
+                self.old_frame = None
+        self.frame = frame
+        self.label.setPixmap(frame)
+
+    def release_video(self):
+        self.video_timer.stop()
+        if self.cap:
+            self.cap.release()
+            self.cap = None
+
+    def closeEvent(self, event):
+        if hasattr(self, "cache_loader") and self.cache_loader.isRunning():
+            self.cache_loader.terminate()
+            self.cache_loader.wait()
+        self.release_video()
+        super().closeEvent(event)
+
+    def load_fallback_sprite(self):
+        color = "#00f0ff" if self.current_state == "ready" else "#f59e0b" if self.current_state == "processing" else "#ff3333" if self.current_state == "error" else "#10b981"
+        orb_size = self.widget_size - 40
+        self.label.setStyleSheet(f"""
+            background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {color}, stop:1 #0f172a);
+            border: 2px solid #00f0ff;
+            border-radius: {int(orb_size / 2)}px;
+            color: #ffffff;
+            font-weight: bold;
+            font-family: 'Segoe UI';
+            font-size: 13px;
+        """)
+        self.label.setText("Ready" if self.current_state == "ready" else "Working" if self.current_state == "processing" else "Error" if self.current_state == "error" else "DeskBud")
+        self.label.setAlignment(Qt.AlignCenter)
+        self.label.setFixedSize(orb_size, orb_size)
 
     def resize_and_position(self):
-        """Places the widget in the bottom-right corner of the primary screen, just above the taskbar."""
-        from PyQt5.QtWidgets import QApplication
-        
         screen = QApplication.primaryScreen().geometry()
-        
-        # Position slightly padded
+
         x = screen.width() - self.width() - 50
         y = screen.height() - self.height() - 80
-        
+
         self.base_x = x
         self.base_y = y
         self.move(x, y)
 
     def setup_tray(self):
-        """Adds Aether to the system tray."""
         self.tray_icon = QSystemTrayIcon(self)
-        
-        if os.path.exists(AETHER_IDLE_PATH):
-            self.tray_icon.setIcon(QIcon(str(AETHER_IDLE_PATH)))
+
+        if os.path.exists(str(AETHER_ICON_ICO)):
+            self.tray_icon.setIcon(QIcon(str(AETHER_ICON_ICO)))
         else:
             self.tray_icon.setIcon(QIcon())
-            
-        tray_menu = QMenu()
-        
-        wake_action = QAction("Wake up Aether", self)
+
+        self.tray_menu = tray_menu = new_menu()
+        wake_action = QAction("Open or close the card", self)
         wake_action.triggered.connect(self.clicked.emit)
-        
-        exit_action = QAction("Exit App", self)
+
+        exit_action = QAction("Exit Aether", self)
         exit_action.triggered.connect(self.close_app)
-        
+
         tray_menu.addAction(wake_action)
         tray_menu.addSeparator()
         tray_menu.addAction(exit_action)
-        
+
         self.tray_icon.setContextMenu(tray_menu)
         self.tray_icon.show()
         self.tray_icon.activated.connect(self.on_tray_activated)
@@ -261,92 +311,95 @@ class AetherWidget(QWidget):
 
     def close_app(self):
         self.tray_icon.hide()
-        from PyQt5.QtWidgets import QApplication
         QApplication.quit()
 
-    # --- Animation Physics ---
-
     def bob_aether(self):
-        """Hover bobbing effect for Aether when sitting on the desktop."""
-        if not self.dragging and not self.shaking and (self.current_state == "idle" or self.current_state == "ready"):
+        if not self.dragging and (self.current_state == "idle" or self.current_state == "ready"):
             self.bob_angle += 0.08
             offset = int(math.sin(self.bob_angle) * 5)
             self.move(self.base_x, self.base_y + offset)
 
-    def start_processing(self, duration_ms=1500):
-        """Plays processing animation, shakes screen and plays low growl audio."""
+    def home_area(self) -> QRect:
+        return QRect(self.home or QPoint(self.base_x, self.base_y), self.size())
+
+    def step_aside(self, spot: QPoint):
+        self.home = self.home_area().topLeft()
+        self.walk_to(spot)
+
+    def go_home(self):
+        if self.home is not None:
+            self.walk_to(self.home)
+
+    def arrive(self):
+        if self.home == QPoint(self.base_x, self.base_y):
+            self.home = None
+
+    def walk_to(self, spot: QPoint):
+        self.walk.stop()
+        self.walk.setStartValue(QPoint(self.base_x, self.base_y))
+        self.walk.setEndValue(spot)
+        self.walk.start()
+
+    def stand_at(self, spot: QPoint):
+        self.base_x, self.base_y = spot.x(), spot.y()
+        self.move(spot)
+
+    def start_processing(self, duration_ms=None):
         if self.current_state == "processing":
+            self.turn_timer.stop()
             return
-            
-        self.current_state = "processing"
-        self.shaking = True
-        self.load_sprite()
-        
-        # Play asynchronous sound sweep
-        SoundEffectThread("processing").start()
-        
-        # Start shake coordinates timer
-        self.shake_timer.start(20)  # Shakes 50 times per second
-        
-        # Setup transformation timer to ready
-        QTimer.singleShot(duration_ms, self.trigger_ready)
 
-    def shake_aether(self):
-        """Shakes the window coordinates randomly to simulate magical concentration."""
-        if self.shaking:
-            dx = random.randint(-4, 4)
-            dy = random.randint(-4, 4)
-            self.move(self.base_x + dx, self.base_y + dy)
+        self.set_mood("processing")
+        self.thinking_since = time.monotonic()
 
-    def trigger_ready(self):
-        """Wakens Aether to Ready state!"""
-        if self.current_state != "processing":
-            return
-            
-        self.shake_timer.stop()
-        self.shaking = False
-        
-        # Reset position to base
-        self.move(self.base_x, self.base_y)
-        
-        self.current_state = "ready"
-        self.load_sprite()
-        
-        # Play awakening sound
-        SoundEffectThread("ready").start()
+        play_sound("thinking")
 
+        self.mood_timer.start(duration_ms if duration_ms is not None else THINKING_LIMIT)
+
+    def trigger_ready_state(self):
+        self.set_mood("ready")
+        play_sound("ready")
 
     def relax(self):
-        """Returns Aether back to his baseline idle form."""
-        self.shake_timer.stop()
-        self.shaking = False
-        
         if self.current_state == "idle":
             return
-            
-        self.move(self.base_x, self.base_y)
-        self.current_state = "idle"
-        self.load_sprite()
-        
-        # Reset visual styles
-        self.setStyleSheet("")
-        self.setWindowOpacity(0.95)
-        
-        # Play power down sweep
-        SoundEffectThread("relax").start()
 
-    # --- Mouse Drag-and-Drop Coordinates Handling ---
-    
-    def paintEvent(self, event):
-        from PyQt5.QtGui import QPainter
-        painter = QPainter(self)
-        painter.setCompositionMode(QPainter.CompositionMode_Clear)
-        painter.fillRect(self.rect(), Qt.transparent)
-        painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
-        super().paintEvent(event)
+        self.set_mood("idle")
+
+        self.setWindowOpacity(0.95)
+
+        play_sound("relax")
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+            self.change_state("ready")
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event):
+        self.change_state("idle")
+
+    def dropEvent(self, event):
+        urls = event.mimeData().urls()
+        if urls:
+            file_path = urls[0].toLocalFile()
+            if file_path:
+                self.change_state("idle")
+                self.file_dropped.emit(file_path)
+                event.acceptProposedAction()
+        else:
+            self.change_state("idle")
 
     def mousePressEvent(self, event: QMouseEvent):
         if event.button() == Qt.LeftButton:
+            self.drag_start_pos = event.globalPos()
             self.drag_position = event.globalPos() - self.frameGeometry().topLeft()
             self.dragging = True
             event.accept()
@@ -356,94 +409,95 @@ class AetherWidget(QWidget):
     def mouseMoveEvent(self, event: QMouseEvent):
         if event.buttons() == Qt.LeftButton and self.dragging:
             new_pos = event.globalPos() - self.drag_position
+            self.walk.stop()
+            if (event.globalPos() - self.drag_start_pos).manhattanLength() >= DRAG_DISTANCE:
+                self.home = None
             self.move(new_pos)
-            
-            # Update base coordinates so bobbing occurs around new layout location
+
             self.base_x = new_pos.x()
             self.base_y = new_pos.y()
-            
+
             self.moved.emit()
             event.accept()
 
     def mouseReleaseEvent(self, event: QMouseEvent):
         if event.button() == Qt.LeftButton:
             self.dragging = False
-            # Recalibrate base coordinates
             self.base_x = self.x()
             self.base_y = self.y()
-            self.clicked.emit()
+
+            if hasattr(self, "drag_start_pos"):
+                distance = (event.globalPos() - self.drag_start_pos).manhattanLength()
+                if distance < DRAG_DISTANCE:
+                    self.clicked.emit()
+            else:
+                self.clicked.emit()
+
             event.accept()
 
     def mouseDoubleClickEvent(self, event: QMouseEvent):
         if event.button() == Qt.LeftButton:
-            self.double_clicked.emit()
             event.accept()
 
     def enterEvent(self, event):
-        self.hovering = True
         self.setWindowOpacity(1.0)
-        if self.current_state == "idle":
-            self.setStyleSheet("border: 1px dashed rgba(224, 159, 62, 0.4); border-radius: 8px;")
         super().enterEvent(event)
 
     def leaveEvent(self, event):
-        self.hovering = False
         if self.current_state == "idle":
             self.setWindowOpacity(0.95)
-            self.setStyleSheet("")
         super().leaveEvent(event)
 
     def show_context_menu(self, pos):
-        menu = QMenu(self)
-        menu.setStyleSheet("""
-            QMenu {
-                background-color: #14181c;
-                color: #fdf0d5;
-                border: 2px solid #e09f3e;
-                border-radius: 8px;
-                padding: 4px;
-            }
-            QMenu::item {
-                padding: 6px 20px;
-                border-radius: 4px;
-            }
-            QMenu::item:selected {
-                background-color: #e09f3e;
-                color: #14181c;
-                font-weight: bold;
-            }
-        """)
-        
-        toggle_action = QAction("Open/Close Panel", self)
-        toggle_action.triggered.connect(self.clicked.emit)
-        
-        action_text = "Toggle to Rest Form" if self.current_state in ("ready", "processing") else "Toggle to Ready Form"
-        power_action = QAction(action_text, self)
-        power_action.triggered.connect(self.toggle_ready_force)
-        
-        exit_action = QAction("Exit Assistant", self)
-        exit_action.triggered.connect(self.close_app)
-        
-        menu.addAction(toggle_action)
-        menu.addAction(power_action)
+        menu = new_menu(self)
+        menu.addAction(f"Open or close the card\t{PANEL_KEYS}", self.clicked.emit)
+        menu.addAction("Relax" if self.current_state == "ready" else "Look happy", self.toggle_ready_force)
+        menu.addAction(f"Snip the screen\t{SNIP_KEYS}", self.screen_snip_requested.emit)
         menu.addSeparator()
-        menu.addAction(exit_action)
+        menu.addAction("Exit Aether", self.close_app)
         menu.exec_(pos)
+        menu.deleteLater()
 
     def toggle_ready_force(self):
-        """Forces ready state manually via menu."""
         if self.current_state != "ready":
-            self.start_processing()
+            self.trigger_ready_state()
         else:
             self.relax()
 
-    def change_state(self, state: str):
-        """State coordination from main script."""
-        if state == "sleep":
-            self.hide()
-        elif state == "idle":
+    def appear(self):
+        if not self.asleep:
             self.show()
+
+    def change_state(self, state: str):
+        if state == "sleep":
+            self.asleep = True
+            self.hide()
+            return
+        if state == "wake":
+            self.asleep = False
+        self.appear()
+        if self.current_state == "processing" and state == "wake":
+            return
+        if self.current_state == "processing" and state in ("idle", "ready", "error"):
+            self.next_mood = state
+            thought_for = round((time.monotonic() - self.thinking_since) * 1000)
+            self.turn_timer.start(THINKING_TURN - thought_for % THINKING_TURN)
+            return
+        if state in ("idle", "wake"):
             self.relax()
         elif state == "active":
-            self.show()
             self.start_processing()
+        elif state == "ready":
+            self.trigger_ready_state()
+        elif state == "error":
+            self.trigger_error()
+
+    def stop_thinking(self):
+        {"idle": self.relax, "ready": self.trigger_ready_state, "error": self.trigger_error}[self.next_mood]()
+
+    def trigger_error(self, duration_ms=2500):
+        self.set_mood("error")
+
+        play_sound("error")
+
+        self.mood_timer.start(duration_ms)
