@@ -1,68 +1,64 @@
-# DeskBud (Aether)
+<p align="center"><img src="images/icon.png" width="120" alt="Aether's face"></p>
 
-A Windows desktop companion. An animated character called Aether sits on your desktop, reads what you show it,
-sets reminders, and finds or opens things for you.
+<h1 align="center">Aether</h1>
 
-Its main job is finding the dates in a snip or a file and turning them into reminders.
+<p align="center">Show it to Aether, and it won't let you forget.</p>
 
-## What it does
+Aether is a small robot that sits on your Windows desktop. Snip part of your screen or drop in a file, and Aether sums it
+up, finds the dates and reminds you.
 
-| Ask for | Example |
+![A summary of a notice, with three dates and a Remind me button for each](images/summary.png)
+
+| Start here | Get reminded |
 | --- | --- |
-| Read part of the screen | Press **Alt + Shift + S** and select an area. Then **Copy text** or **Summarize** |
-| Open Aether's panel | Click Aether, or press **Alt + Shift + Q** |
-| Read a file | Drop it on Aether, or type `summarize report.pdf` and click **Summarize** (PDF, DOCX, TXT or picture) |
-| See or cancel reminders | Click Aether. Coming reminders are under **Coming up** |
-| Remember a date | Click **Remind me** beside a date Aether found |
-| Ask about what you showed | Type in the box on the summary card |
-| Set a reminder | `remind me tomorrow at 5 pm to pay the fees`, or your own words. Check the day and time, then click **Save** |
-| Find a file | `find report.pdf`, then click **Open** beside the right one |
-| Open an app, website, file or folder | `open notepad`, `open github.com`, `open report.pdf`, `open downloads`. Said any other way, such as `please open notepad`, it shows an **Open** button |
-| Search the web | `search youtube for python tutorial`, then click **Search** |
-| Ask a question | `what is the capital of France?` |
+| ![The start card, with buttons to choose a file or snip the screen](images/start.png) | ![A reminder with Done and Later buttons](images/reminder.png) |
 
-Reminders are saved, and any you miss while Aether is closed show at the next start. To have Aether always running, turn on
-**Start Aether when Windows starts** in Settings (installed app only).
+## What it can do
+
+- **Read your screen:** press **Alt + Shift + S** and select an area.
+- **Read files:** drop a PDF, Word document, text file or picture on Aether. Then ask questions about it.
+- **Remind you:** click **Remind me** beside a date, or type `remind me tomorrow at 5 pm to call the dentist`.
+- **Find and open things:** type `open notepad`, `find my resume` or `search youtube for python tutorials`.
+
+Press **Alt + Shift + Q** or click Aether to open the start card.
 
 ## How it works
 
-1. You type a command.
-2. "Open" with a real name, and small talk such as "hi", are handled on your PC without the internet.
-3. Anything else goes to Groq, which answers or picks one of the tasks above. Nothing it picks opens by itself: you get a button.
-4. Reading files, searching and waiting for answers run in background threads.
+![You show or ask, the PC reads the text, Groq finds the dates or picks an action, the code checks it, and you click](images/how-it-works.svg)
+
+Every date is compared with the original text. If it isn't really there, Aether leaves it out.
 
 | Folder | What is in it |
 | --- | --- |
 | `main.py` | Startup, and the code that connects everything |
-| `brain/` | The few basic commands and Groq |
-| `tasks/` | One file per action |
-| `ui/` | The character, panel, settings and screen snip |
+| `brain/` | Understands requests and documents |
+| `tasks/` | Files, apps, reminders, summaries and web searches |
+| `ui/` | The robot, the cards, settings and the screen snip |
 | `memory/` | The SQLite database |
-| `utils/` | Settings, shortcuts, text recognition, encryption and fullscreen detection |
+| `utils/` | Text recognition, encryption, shortcuts and startup |
 
-## Privacy
-
-- Your Groq key and the words in your reminders and history are encrypted with Windows DPAPI and stored on your PC. Dates and
-  the type of each request are not encrypted.
-- Files and snips are read on your PC, using the text recognition built into Windows for pictures. Only the text is
-  sent to Groq, and a file's text is sent as soon as you drop it.
-- What you type goes to Groq too, unless it is one of the few basics. That includes a file name you type, but Aether never sends
-  the list of files or apps on your PC.
-- Google, YouTube or Amazon gets a search only when you click **Search**.
-- A snip stays on your PC until you click **Summarize**. **Copy text** sends nothing.
-- The shortcuts use a Windows feature that tells Aether only about those two. It never sees anything else you type.
+Built with Python, PyQt5, SQLite, OpenCV and the Windows APIs.
 
 ## Run it
 
-You need Windows 10 or 11, Python 3.13 and a free [Groq](https://console.groq.com/) key.
+You need Windows 10 or 11, Python 3.13 and a free [Groq API key](https://console.groq.com/keys).
 
 ```
 python -m pip install -r requirements.txt
 python main.py
 ```
 
-Click Aether, open Settings and paste your Groq key under **API key**.
+Click Aether, open Settings from the three dots, and paste your key under **API key**.
+
+To build the app, run `python build.py`. For the installer, open `setup.iss` in [Inno Setup 6](https://jrsoftware.org/isinfo.php).
+
+## Privacy
+
+- **Files:** the text of a file goes to Groq as soon as you drop it. The file itself stays on your PC.
+- **Snips:** the text stays on your PC until you click **Summarize**.
+- **Requests:** what you type goes to Groq, except simple ones such as "open notepad". Lists of your files and apps are never sent.
+- **Saved data:** your key, history and reminder texts are encrypted on your PC with Windows DPAPI. Dates and request types are not.
 
 ## License
 
-MIT. See `LICENSE`.
+[MIT](LICENSE)

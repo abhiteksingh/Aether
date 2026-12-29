@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 330" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L8 5 L1 9" fill="none" stroke="#14191b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  </defs>
+  <rect width="1000" height="330" rx="18" fill="#dcf2ed"/>
+  <g fill="#fdfdfb" stroke="#b9c5c2" stroke-width="1.5">
+    <rect x="24" y="66" width="168" height="198" rx="18"/>
+    <rect x="224" y="66" width="168" height="198" rx="18"/>
+    <rect x="624" y="66" width="168" height="198" rx="18"/>
+    <rect x="824" y="66" width="152" height="198" rx="18"/>
+  </g>
+  <rect x="424" y="66" width="168" height="198" rx="18" fill="#14191b"/>
+  <g stroke="#14191b" stroke-width="2" marker-end="url(#arrow)">
+    <path d="M194 165 H221"/><path d="M394 165 H421"/><path d="M594 165 H621"/><path d="M794 165 H821"/>
+  </g>
+  <g fill="#4c5a5a" font-size="14">
+    <text x="24" y="44">You</text><text x="224" y="44">On your PC</text><text x="424" y="44">Online</text><text x="624" y="44">On your PC</text><text x="824" y="44">You</text>
+  </g>
+  <g fill="#14191b" font-size="18" font-weight="600">
+    <text x="42" y="100">Show or ask</text><text x="242" y="100">Read the text</text><text x="642" y="100">Check it</text><text x="842" y="100">Click</text>
+  </g>
+  <text x="442" y="100" fill="#ffffff" font-size="18" font-weight="600">Groq</text>
+  <g fill="#14191b" font-size="14">
+    <text x="42" y="134">Snip the screen</text><text x="42" y="158">Drop in a file</text><text x="42" y="182">Type a request</text>
+    <text x="242" y="134">PDF, Word, text</text><text x="242" y="158">Pictures, with</text><text x="242" y="178">Windows text</text><text x="242" y="198">recognition</text>
+    <text x="642" y="134">Is the date really</text><text x="642" y="154">in the text?</text><text x="642" y="182">Is the action one</text><text x="642" y="202">Aether can do?</text>
+    <text x="842" y="134">Save a reminder</text><text x="842" y="158">Open what was</text><text x="842" y="178">found</text><text x="842" y="206">Nothing is saved</text><text x="842" y="226">or opened before</text>
+  </g>
+  <g fill="#cfe9e4" font-size="14">
+    <text x="442" y="134">Sums up the text</text><text x="442" y="154">and finds dates</text><text x="442" y="182">Or picks an action</text><text x="442" y="202">for a request</text>
+  </g>
+  <text x="24" y="302" fill="#14191b" font-size="14">Simple requests, such as “open notepad”, stay on your PC and open right away.</text>
+</svg>
