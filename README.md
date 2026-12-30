@@ -18,11 +18,12 @@ up, finds the dates and reminds you.
 ## Download
 
 1. Download [AetherCompanion_Setup.exe](https://github.com/abhiteksingh/Aether/releases/latest/download/AetherCompanion_Setup.exe) and open it. It works on 64-bit Windows 10 and 11.
-2. If Windows says it protected your PC, click **More info**, then **Run anyway**. It says this because the installer isn't signed.
+2. If Windows says it protected your PC, click **More info**, then **Run anyway**. It says this because the installer isn't signed. Some work or
+   school PCs don't allow it.
 3. Get a free [Groq API key](https://console.groq.com/keys). Click Aether, open Settings from the three dots, paste the key under
    **API key** and click **Save**.
 
-Without a key, you can still copy text from your screen and open apps, files and websites by name.
+Without a key, you can still copy text from your screen, open apps and files by name, and open websites by address, such as `open github.com`.
 
 ## What it can do
 

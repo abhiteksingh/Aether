@@ -33,14 +33,29 @@ def _places(text: str, part: str) -> list[tuple[int, int]]:
     words = r'\s+'.join(re.escape(word) for word in part.split())
     return [match.span() for match in re.finditer(start + words + end, text, re.I)]
 
-def _whole_lines(text: str, places: list[tuple[int, int]], when: str, quote: str) -> str:
+def _whole_lines(text: str, places: list[tuple[int, int]], when: str) -> list[tuple[int, int]]:
     ends = [match.span() for match in LINE_END.finditer(text)]
     lines = list(zip([0] + [end for _, end in ends], [start for start, _ in ends] + [len(text)]))
     shown = [i for i, (start, end) in enumerate(lines) if any(start < b and a < end for a, b in places)]
     if all(_plain(text[slice(*lines[i])]).strip(" .,;:!?") == _plain(when).strip(" .,;:!?") for i in shown):
         shown = sorted({near for i in shown for near in (i - 1, i, i + 1) if 0 <= near < len(lines)})
-    whole = "\n".join(" ".join(text[slice(*lines[i])].split()) for i in shown)
-    return whole if whole and len(whole) <= 400 else quote
+    whole = [lines[i] for i in shown]
+    return whole if whole and len(_words_at(text, whole)) <= 400 else places
+
+def _words_at(text: str, places: list[tuple[int, int]]) -> str:
+    return "\n".join(" ".join(text[start:end].split()) for start, end in places)
+
+def _passage(text: str, place: tuple[int, int], written: str) -> str:
+    whole = _whole_lines(text, [place], written)
+    if whole != [place]:
+        return _words_at(text, whole)
+    start, end = max(0, place[0] - 100), min(len(text), place[1] + 60)
+    before, after = text[start:place[0]], text[place[1]:end]
+    if start:
+        before = "\u2026" + before.partition(" ")[2]
+    if end < len(text):
+        after = after.rpartition(" ")[0] + "\u2026"
+    return " ".join((before + text[slice(*place)] + after).split())
 
 def _real_days(readings: list[tuple]) -> list[date]:
     days = []
@@ -82,19 +97,15 @@ def _possible_days(when: str) -> list[date]:
         return []
     return list(dict.fromkeys(day for _, days in _numeric_dates(when) + _named_dates(when) for day in days))
 
-def _is_about(line: str, item: dict) -> bool:
-    line, quote = _plain(line), _plain(item["quote"])
-    return line in quote or quote in line
-
 def missed_dates(text: str, checked: list[dict]) -> list[str]:
-    shown = {day for item in checked for day in item["days"]}
+    shown_days = {day for item in checked for day in item["days"]}
+    shown_places = [place for item in checked for place in item["places"]]
     missed = []
     for written, days in dict(_named_dates(text) + _numeric_dates(text)).items():
-        same_day = [item for item in checked if set(item["days"]) & set(days)]
         for place in _places(text, written):
-            line = _whole_lines(text, [place], written, written)
-            if days and not (shown.issuperset(days) and any(_is_about(line, item) for item in same_day)):
-                missed.append(line)
+            is_shown = all(any(start <= at < end for start, end in shown_places) for at in (place[0], place[1] - 1))
+            if days and not (is_shown and shown_days.issuperset(days)):
+                missed.append(_passage(text, place, written))
     return list(dict.fromkeys(missed))
 
 def without_dates(summary: str) -> str:
@@ -108,8 +119,10 @@ def check_dates(found: list, text: str) -> tuple[list[dict], int]:
             left_out += 1
             continue
         days = _possible_days(when)
+        found_at = _places(text, quote)
+        places = _whole_lines(text, found_at, when)
         checked[(_plain(what), _plain(when), tuple(days))] = {
-            "what": what or "Date", "quote": _whole_lines(text, _places(text, quote), when, quote), "when": when, "days": days}
+            "what": what or "Date", "quote": quote if places == found_at else _words_at(text, places), "places": places, "when": when, "days": days}
     return list(checked.values()), left_out
 
 def one_row_per_day(dates: list[dict]) -> list[dict]:

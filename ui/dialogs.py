@@ -247,7 +247,6 @@ class AetherSettingsDialog(CardDialog):
             return
         try:
             history.clear_all_data()
-            history.set_setting("key_removed", "yes")
         except Exception as e:
             print(f"Clearing all data failed: {e}")
             self.show_problem("I couldn't clear everything. Please try again.")

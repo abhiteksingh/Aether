@@ -180,12 +180,16 @@ def get_upcoming_reminders(now: datetime) -> list[dict]:
     return _read_reminders("due_at > ?", now)
 
 def clear_all_data():
+    init_db()
+    key_removed = encrypt_string("yes")
     conn = get_connection()
     try:
+        conn.execute("BEGIN IMMEDIATE")
         names = [r["name"] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
         for name in names:
-            conn.execute(f'DROP TABLE "{name}"')
+            conn.execute('DELETE FROM config_settings' if name == "config_settings" else f'DROP TABLE "{name}"')
+        conn.execute("INSERT INTO config_settings (key, value) VALUES ('key_removed', ?)", (key_removed,))
         conn.commit()
     finally:
         conn.close()

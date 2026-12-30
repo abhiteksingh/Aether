@@ -51,11 +51,12 @@ def extract_text_from_file(file_path_str: str, max_chars: int = 15000) -> tuple[
             try:
                 with open(path, 'r', encoding=_text_encoding(path)) as f:
                     content = f.read(max_chars)
-                return True, content
             except UnicodeDecodeError:
                 with open(path, 'r', encoding='cp1252') as f:
                     content = f.read(max_chars)
-                return True, content
+            if not content.strip():
+                return False, "This text file is empty."
+            return True, content
 
         elif ext == '.pdf':
             full_text = _join_until((page.extract_text() for page in PdfReader(path).pages), max_chars)
